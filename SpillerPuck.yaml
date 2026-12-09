@@ -305,7 +305,7 @@ light:
     id: display_backlight
     name: "${friendly_name} Backlight"
     output: backlight_pwm
-    restore_state: on
+    restore_state: all
 
   # Expose LED ring to home assistant
   - platform: esp32_rmt_led_strip
