@@ -1,0 +1,827 @@
+# =============================================================================
+# Guition JC3636K718C - Minimal Sendspin Speaker
+# =============================================================================
+
+substitutions:
+  # Internal ESPHome device name.
+  device_name: spillerpuck2
+
+  # Friendly name shown in Home Assistant.
+  friendly_name: Spiller Puck 2
+
+esphome:
+  # Device identity and startup configuration.
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+
+  # Automatically use the appropriate ESP32-S3 framework configuration.
+  min_version: 2026.7.0
+  
+  # Turns the LED ring to a deep red on boot
+  on_boot:
+    - priority: -100
+      then:
+        - light.turn_on:
+            id: ring_light
+            brightness: 50%
+            red: 100%
+            green: 0%
+            blue: 0%
+            
+# -----------------------------------------------------------------------------
+# Hardware
+# -----------------------------------------------------------------------------
+
+# ESP32-S3
+esp32:
+  # Generic ESP32-S3 development board definition.
+  board: esp32-s3-devkitc-1
+
+  # Physical flash size of this board.
+  flash_size: 16MB
+
+psram:
+  # The board uses octal PSRAM.
+  mode: octal
+
+  # Run PSRAM at 80 MHz.
+  speed: 80MHz
+
+
+# AUDIO OUTPUT - PCM5100A
+switch:
+  # The DAC mute pin must be on for the DAC to be enabled
+  - platform: gpio
+    id: dac_unmute
+    name: "${friendly_name} DAC Unmute"
+
+    pin:
+      number: GPIO46
+
+      # GPIO46 is a strapping pin on the ESP32-S3
+      ignore_strapping_warning: true
+
+    # Keep the DAC on after boot
+    restore_mode: ALWAYS_ON
+
+i2s_audio:
+  # I2S bus connected to the dac.
+  - id: i2s_bus
+    i2s_bclk_pin:
+      number: GPIO3
+
+      # GPIO3 is a strapping pin on this board
+      ignore_strapping_warning: true
+
+    i2s_lrclk_pin:
+      number: GPIO45
+
+      # GPIO45 is a strapping pin on this board
+      ignore_strapping_warning: true
+
+speaker:
+  # Actual stereo audio output to the onboard DAC
+  - platform: i2s_audio
+    id: i2s_speaker
+    i2s_audio_id: i2s_bus
+
+    # I2S data output
+    i2s_dout_pin: GPIO42
+
+    # The PCM5100A is an external DAC
+    dac_type: external
+
+    # output is stereo
+    channel: stereo
+
+
+# -----------------------------------------------------------------------------
+# Debugging
+# -----------------------------------------------------------------------------
+
+logger:
+  # # logging levels
+  level: DEBUG
+
+# gives us debugging values in home assistant
+debug:
+  update_interval: 60s
+
+
+sensor:
+  # Debug Sensors
+  - platform: debug
+    free:
+      name: Free
+    
+    psram:
+      name: PSRAM
+      
+  - platform: wifi_signal
+    name: "WiFi Signal Sensor"
+    update_interval: 60s
+    icon: "mdi:wifi-star"
+    
+  - platform: adc
+    pin: GPIO6
+    id: batt_volt
+    name: "Battery voltage"
+    attenuation: 12db
+    update_interval: 1s
+    samples: 64  
+    filters:
+      - multiply: 2.0
+      # On the cleaned signal: moving average, output every ~10 s
+      - sliding_window_moving_average:
+          window_size: 20
+          send_every: 20
+          send_first_at: 20
+      
+# -----------------------------------------------------------------------------
+# Networking
+# -----------------------------------------------------------------------------
+
+# Native ESPHome connection to Home Assistant
+api:
+
+ota:
+  # Allow wireless firmware updates
+  - platform: esphome
+    
+  # Encrypt communications
+    password: !secret spillerpuck1__ota_password
+
+wifi:
+  # gets the wifi info from ESPHome Builder
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+   
+  on_connect:
+    then:
+      # Give it some time to download
+      - delay: 2s
+        # Set the background image
+      - lvgl.label.update:
+          id: title_label
+          text: Klar
+      - lvgl.label.update:
+          id: artist_label
+          text: Venter på musikk
+      - if:
+          condition:
+            lambda: |-
+              return !id(background_url).state.empty();
+          then:
+            - component.update: background_image
+              
+  # Provide a fallback access point if normal Wi-Fi fails
+  ap:
+    ssid: "${friendly_name} Setup"  
+    
+captive_portal:
+  # Allow configuring Wi-Fi through the fallback access point
+
+# -----------------------------------------------------------------------------
+# Sendspin
+# -----------------------------------------------------------------------------
+
+sendspin:
+  manufacturer: Squishy
+  model: MusikkPuck
+  # Start the Sendspin client hub
+
+media_source:
+  # This source receives audio from Music Assistant
+  - platform: sendspin
+    id: sendspin_source
+    
+    # Prefer FLAC, then PCM
+    codecs:
+      - flac
+      - pcm
+
+    # 3.3mb audio buffer stored in psram
+    buffer_size: 3300000
+
+    # Put the playback task stack in PSRAM.
+    # task_stack_in_psram: true
+
+media_player:
+  # This player forwards transport and volume commands to Music Assistant
+  - platform: sendspin
+    id: sendspin_controls
+    name: Sendspin group
+  
+  # This player is the actual local audio output.
+  - platform: speaker_source
+    id: local_speaker_player
+    name: Speaker
+    media_pipeline:
+      #Get audio from senspin source
+      sources:
+        - sendspin_source
+      # Pipe it out to the speaker
+      speaker: i2s_speaker
+    volume_initial: 15%
+    on_volume:
+      then:
+        # Calculate %
+        - lambda: |-
+            id(volume_percent) =
+              (int) round(id(local_speaker_player).volume * 100.0f);
+
+        # Update the volume slider thing
+        - lvgl.arc.update:
+            id: volume_arc
+            value: !lambda "return id(volume_percent);"
+            
+        # Update the Text
+        - lvgl.label.update:
+            id: volume_label
+            text: !lambda |-
+              char buf[8];
+              snprintf(buf, sizeof(buf), "%d%%", id(volume_percent));
+              return std::string(buf);
+    
+        # Show the volume on screen
+        - script.execute: volume_overlay_timeout
+
+# -----------------------------------------------------------------------------
+# Display
+# -----------------------------------------------------------------------------
+
+spi:
+  # Quad SPI bus for the display
+  - id: display_qspi
+    type: quad
+
+    # Display clock
+    clk_pin: GPIO11
+
+    # Four QSPI data lines
+    data_pins:
+      - GPIO13
+      - GPIO14
+      - GPIO15
+      - GPIO16
+
+display:
+  # Native ESPHome MIPI SPI display driver
+  - platform: mipi_spi
+
+    # Guition W518V2 display model
+    model: JC3636W518V2
+
+    # Use quad SPI communication
+    bus_mode: quad
+
+    # Display clock speed.
+    data_rate: 80MHz
+
+    # Connect the display to the QSPI bus.
+    spi_id: display_qspi
+
+    # Display chip select
+    cs_pin: GPIO12
+
+    # Display reset
+    reset_pin: GPIO17
+
+    # Display identifier for LVGL
+    id: main_display
+
+    # Rotate the display if necessary
+    rotation: 0
+
+    # Enable color inversion if required by the panel
+    invert_colors: true
+
+# -----------------------------------------------------------------------------
+# Lights
+# -----------------------------------------------------------------------------
+
+output:
+  # PWM output for the LCD backlight
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO21
+
+light:
+  # Expose backlight brightness to Home Assistant
+  - platform: monochromatic
+    id: display_backlight
+    name: "${friendly_name} Backlight"
+    output: backlight_pwm
+
+    # Keep the screen illuminated after startup
+    restore_mode: ALWAYS_ON
+
+  # Expose LED ring to home assistant
+  - platform: esp32_rmt_led_strip
+    id: ring_light
+    name: "LED Ring"
+    pin: GPIO0
+    num_leds: 13
+    chipset: WS2812
+    channel_colors: GRB
+    default_transition_length: 250ms
+    restore_mode: ALWAYS_OFF
+
+# -----------------------------------------------------------------------------
+# Touchscreen - CST816
+# -----------------------------------------------------------------------------
+
+i2c:
+  # Touch controller I2C bus
+  - id: touch_bus
+    sda: GPIO9
+    scl: GPIO10
+
+    # I2C frequency
+    frequency: 100kHz
+
+touchscreen:
+  # Touchscreen driver
+  - platform: cst816
+    id: touch_panel
+    interrupt_pin: GPIO7
+    reset_pin: GPIO8
+    display: main_display
+
+    # Record where each touch begins
+    on_touch:
+      - lambda: |-
+          id(touch_start_x) = touch.x;
+          id(touch_start_y) = touch.y;
+          id(touch_delta_x) = 0;
+          id(touch_delta_y) = 0;
+
+    # Track movement while the finger remains on the screen
+    on_update:
+      - lambda: |-
+          if (!touches.empty()) {
+            id(touch_delta_x) = (int) touches[0].x - id(touch_start_x);
+            id(touch_delta_y) = (int) touches[0].y - id(touch_start_y);
+          }
+
+    # Classify the gesture after the finger is released
+    on_release:
+      # Swipe right means next track
+      - if:
+          condition:
+            lambda: |-
+              return id(touch_delta_x) > 50 &&
+                     abs(id(touch_delta_x)) > abs(id(touch_delta_y));
+          then:
+            #Send next track command
+            - media_player.next:
+                id: sendspin_controls
+            
+            # Show next-track screen feedback
+            - script.execute:
+                id: show_action_feedback
+                icon_text: ">|"
+
+      # Swipe left means previous track
+      - if:
+          condition:
+            lambda: |-
+              return id(touch_delta_x) < -50 &&
+                     abs(id(touch_delta_x)) > abs(id(touch_delta_y));
+          then:
+            #send previous command
+            - media_player.previous:
+                id: sendspin_controls
+            # Show previous-track screen feedback
+            - script.execute:
+                id: show_action_feedback
+                icon_text: "|<"
+
+      # A short tap means play/pause
+      - if:
+          condition:
+            lambda: |-
+              return abs(id(touch_delta_x)) < 16 &&
+                     abs(id(touch_delta_y)) < 16;
+          then:
+            #Send commad to toggle playback
+            - media_player.toggle:
+                id: sendspin_controls
+            
+            # Show play/pause screen feedback
+            - script.execute:
+                id: show_action_feedback
+                icon_text: "|> ||"
+
+# -----------------------------------------------------------------------------
+# Global Variables
+# -----------------------------------------------------------------------------
+globals:
+  # Initial displayed volume percentage
+  - id: volume_percent
+    type: int
+    restore_value: yes
+    initial_value: "25"
+    
+  # Remembers the last volume percentage sent to Sendspin
+  - id: last_synced_volume_percent
+    type: int
+    restore_value: no
+    # -1 ensures the initial volume is synchronised on startup
+    initial_value: '-1'
+
+  # Remembers the last source of volume chages
+  - id: last_volume_local
+    type: bool
+    restore_value: no
+    # -1 ensures the initial volume is synchronised on startup
+    initial_value: "false"
+
+  # Starting X coordinate of a touchscreen gesture
+  - id: touch_start_x
+    type: int
+    restore_value: no
+    initial_value: "0"
+
+  # Starting Y coordinate of a touchscreen gesture
+  - id: touch_start_y
+    type: int
+    restore_value: no
+    initial_value: "0"
+
+  # Horizontal movement during a gesture
+  - id: touch_delta_x
+    type: int
+    restore_value: no
+    initial_value: "0"
+
+  # Vertical movement during a gesture
+  - id: touch_delta_y
+    type: int
+    restore_value: no
+    initial_value: "0"
+    
+# -----------------------------------------------------------------------------
+# Volume Knob
+# -----------------------------------------------------------------------------
+
+binary_sensor:
+  # Left rotary wheel pulse means volume down
+  - platform: gpio
+    id: knob_left
+    internal: true
+
+    pin:
+      number: GPIO2
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+
+    on_press:
+      then:
+        - media_player.volume_down: local_speaker_player
+
+  # Right rotary wheel pulse means volume up
+  - platform: gpio
+    id: knob_right
+    internal: true
+
+    pin:
+      number: GPIO1
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+
+    on_press:
+      then:
+        - media_player.volume_up: local_speaker_player
+
+
+# -----------------------------------------------------------------------------
+# Scripts
+# -----------------------------------------------------------------------------
+script:
+  # Temporarily show volume overlay
+  - id: volume_overlay_timeout
+    mode: restart
+    then:
+      # Show the volume overlay
+      - lvgl.widget.show: volume_arc
+      - lvgl.widget.show: volume_label
+      - delay: 2s
+
+      # Hide the volume overlay
+      - lvgl.widget.hide: volume_arc
+      - lvgl.widget.hide: volume_label
+  
+  # Temporarily show touch feedback
+  - id: show_action_feedback
+    mode: restart
+
+    # What text to show on screen
+    parameters:
+      icon_text: string
+
+    then:
+      # Update the displayed text
+      - lvgl.label.update:
+          id: action_feedback_icon
+          text: !lambda "return icon_text;"
+
+      # Show the overlay
+      - lvgl.widget.show: action_feedback_overlay
+
+      # Keep it visible for a bit
+      - delay: 300ms
+
+      # Hide the overlay
+      - lvgl.widget.hide: action_feedback_overlay
+
+# -----------------------------------------------------------------------------
+# Album Art
+# -----------------------------------------------------------------------------
+# HTTP client is required for downloading online images
+http_request:
+  verify_ssl: false
+  timeout: 15s
+  watchdog_timeout: 20s
+  
+image:
+  # Receive album artwork directly from the Sendspin server
+  - platform: sendspin
+    id: album_art_slot
+
+    # Receive JPEG artwork
+    format: JPEG
+
+    # Decode to RGB565 to save memory
+    type: RGB565
+
+    # Ask Music Assistant to resize artwork before transmission
+    resize: 360x360
+
+    # Image object used by LVGL
+    current_image:
+      id: album_art
+
+    # Change album art when a new image arrives
+    on_image_display:
+      - lvgl.image.update:
+          id: album_art_widget
+          src: album_art
+
+      - lvgl.widget.show: album_art_widget
+      - lvgl.widget.hide: background_widget
+
+    # Restore the background when playback stops
+    on_image_clear:
+      - lvgl.widget.hide: album_art_widget
+      - lvgl.widget.show: background_widget
+
+  # Download a background image from Home Assistant
+  - platform: online_image
+    id: background_image
+
+    # Initial URL, this is replaced by the HA helper
+    url: "https://squishy.nekoweb.org/images/SSwallpaper.jpg"
+
+    # Use JPEG for a smaller download
+    format: JPEG
+
+    # Store the decoded image in RGB565
+    type: RGB565
+
+    # Resize to the size we need
+    resize: 360x360
+
+    # This image is only displayed when there is no album artwork
+    on_download_started:
+      - logger.log: 
+          format: "Background image starting download"
+          level: INFO
+    on_download_finished:
+      - logger.log: 
+          format: "Background image downloaded"
+          level: INFO
+
+    on_error:
+      - logger.log:
+          format: "failed to download image"
+          level: ERROR
+    
+# -----------------------------------------------------------------------------
+# Metadata
+# -----------------------------------------------------------------------------
+
+text_sensor:
+  # Current track title supplied by Sendspin
+  - platform: sendspin
+    id: track_title
+    type: title
+
+    on_value:
+      - lvgl.label.update:
+          id: title_label
+          text: !lambda "return x;"
+
+  # Current artist supplied by Sendspin
+  - platform: sendspin
+    id: track_artist
+    type: artist
+
+    on_value:
+      - lvgl.label.update:
+          id: artist_label
+          text: !lambda "return x;"
+
+# -----------------------------------------------------------------------------
+# Wallpaper
+# -----------------------------------------------------------------------------
+# Exposes a wallpaper URL text field to home assistant, so you can set custom wallpapers
+text:
+  - platform: template
+    id: background_url
+    name: "Background Image URL"
+    icon: mdi:image-edit
+    mode: TEXT
+    optimistic: true
+    initial_value: "https://squishy.nekoweb.org/images/SSwallpaper.jpg"
+    restore_value: true
+
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: 'return !x.empty();'
+            then:
+              - online_image.set_url:
+                  id: background_image
+                  url: !lambda 'return x;'
+                  update: true
+# -----------------------------------------------------------------------------
+# User interface
+# -----------------------------------------------------------------------------
+
+# Fonts:
+font:
+  - file:
+      type: gfonts
+      family: Open+Sans
+    size: 18
+    id: font_s
+    glyphsets:
+      - GF_Latin_Core
+  
+  - file:
+      type: gfonts
+      family: Open+Sans
+    size: 30
+    id: font_m
+    glyphsets:
+      - GF_Latin_Core
+    
+  - file:
+      type: gfonts
+      family: Open+Sans
+    size: 60
+    id: font_l
+    glyphsets:
+      - GF_Latin_Core
+    
+lvgl:
+  # Connect LVGL to the display
+  displays:
+    - main_display
+
+  # Connect LVGL to the touchscreen
+  touchscreens:
+    - touch_panel
+
+  # Refresh the display this often
+  update_interval: 200ms
+
+  # Main player screen
+  pages:
+    - id: player_page
+
+      # Dark background behind all images
+      bg_color: 0x080A0F
+
+      widgets:
+
+        # Home Assistant background image
+        - image:
+            id: background_widget
+            src: background_image
+            align: CENTER
+            width: 360
+            height: 360
+
+        # Album artwork
+        - image:
+            id: album_art_widget
+            src: album_art
+            align: CENTER
+            width: 360
+            height: 360
+            hidden: true
+
+  # This layer is drawn above the player page
+  top_layer:
+
+    widgets:
+
+      # Track title
+      - label:
+          id: title_label
+          align: CENTER
+          x: 0
+          y: 110
+          width: 320
+          text: ""
+          text_color: 0xFFFFFF
+          text_font: font_m
+          text_align: CENTER
+          bg_opa: TRANSP
+
+      # Artist name
+      - label:
+          id: artist_label
+          align: CENTER
+          x: 0
+          y: 140
+          width: 320
+          text: ""
+          text_color: 0xDDDDDD
+          text_font: font_s
+          text_align: CENTER
+          bg_opa: TRANSP
+
+      # Volume indicator
+      - arc:
+          id: volume_arc
+          align: CENTER
+          width: 360
+          height: 360
+          min_value: 0
+          max_value: 100
+          value: 50
+          adjustable: false
+          hidden: true
+          # Draw a darkened background for ease of reading the text
+          bg_color: 0x000000
+          bg_opa: 25%
+          # Hide the permanent background arc
+          arc_opa: TRANSP
+          # Draw only the active volume portion
+          indicator:
+            arc_color: 0xB71C1C
+            arc_width: 8
+            arc_opa: COVER
+
+          # Hide the movable knob
+          knob:
+            bg_opa: TRANSP
+
+      # Volume text
+      - label:
+          id: volume_label
+          align: CENTER
+          x: 0
+          y: 0
+          width: 180
+          text: "25%"
+          text_color: 0xB71C1C
+          text_font: font_l
+          text_align: CENTER
+          bg_opa: TRANSP
+          hidden: true
+      # Overlay for touch feedback
+      - obj:
+          id: action_feedback_overlay
+          align: CENTER
+          width: 360
+          height: 360
+
+          # Semi-transparent black background
+          bg_color: 0x000000
+          bg_opa: 65%
+
+          # Remove the border and rounded corners
+          border_width: 0
+          radius: 0
+
+          # Keep hidden during normal playback
+          hidden: true
+
+          # Playback action symbol
+          widgets:
+            - label:
+                id: action_feedback_icon
+                align: CENTER
+                text: "||"
+                text_color: 0xFFFFFF
+                text_font: font_l
+                text_align: CENTER
