@@ -4,10 +4,10 @@
 
 substitutions:
   # Internal ESPHome device name
-  device_name: spillerpuck1
+  device_name: spillerpuck
 
   # Friendly name shown in Home Assistant
-  friendly_name: Spiller Puck 1
+  friendly_name: Spiller Puck
 
 esphome:
   # Device identity and startup configuration
@@ -53,7 +53,8 @@ switch:
   # The DAC mute pin must be on for the DAC to be enabled
   - platform: gpio
     id: dac_unmute
-    name: "${friendly_name} DAC Unmute"
+    name: "Lydutgang aktiv"
+    icon: "mdi:volume-high"
 
     pin:
       number: GPIO46
@@ -112,11 +113,11 @@ sensor:
   # Debug Sensors
   - platform: debug
     free:
-      name: Free
-    
+      name: Ledig minne
+      icon: "mdi:memory"
     psram:
-      name: PSRAM
-      
+      name: Ledig PSminne
+      icon: "mdi:memory-arrow-down"
   - platform: wifi_signal
     name: "WiFi Signal Sensor"
     update_interval: 60s
@@ -125,7 +126,8 @@ sensor:
   - platform: adc
     pin: GPIO6
     id: batt_volt
-    name: "Battery voltage"
+    name: Batterispenning
+    icon: "mdi:battery-charging"
     attenuation: 12db
     update_interval: 1s
     samples: 64  
@@ -313,9 +315,9 @@ light:
   # Expose backlight brightness to Home Assistant
   - platform: monochromatic
     id: display_backlight
-    name: "${friendly_name} Backlight"
+    name: Skjerm
     output: backlight_pwm
-    icon: "mdi:monitor-screenshot"
+    icon: "mdi:monitor-star"
     initial_state:
       brightness: "0.75"
       state: "ON"
@@ -327,6 +329,7 @@ light:
   - platform: esp32_rmt_led_strip
     id: ring_light
     name: "LED Ring"
+    icon: "mdi:led-strip-variant"
     pin: GPIO0
     num_leds: 13
     chipset: WS2812
@@ -594,7 +597,7 @@ image:
     id: background_image
 
     # Initial URL, this is replaced by the HA helper
-    url: "https://squishy.nekoweb.org/images/SSwallpaper.jpg"
+    url: "https://raw.githubusercontent.com/SquishyCollars/SendspinPlayerPuck/refs/heads/main/SSwallpaper.jpg"
 
     # Use JPEG for a smaller download
     format: JPEG
@@ -652,11 +655,11 @@ text_sensor:
 text:
   - platform: template
     id: background_url
-    name: "Background Image URL"
-    icon: mdi:image-edit
+    name: "URL for bakgrunnsbilde"
+    icon: "mdi:image-check-outline"
     mode: TEXT
     optimistic: true
-    initial_value: "https://squishy.nekoweb.org/images/SSwallpaper.jpg"
+    initial_value: "https://raw.githubusercontent.com/SquishyCollars/SendspinPlayerPuck/refs/heads/main/SSwallpaper.jpg"
     restore_value: true
 
     on_value:
