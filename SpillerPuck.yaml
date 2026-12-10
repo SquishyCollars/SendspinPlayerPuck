@@ -158,9 +158,6 @@ api:
 ota:
   # Allow wireless firmware updates
   - platform: esphome
-    
-  # Encrypt communications
-    password: !secret spillerpuck__ota_password
 
 wifi:
   # gets the wifi info from ESPHome Builder
