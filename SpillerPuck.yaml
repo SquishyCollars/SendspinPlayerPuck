@@ -1,16 +1,16 @@
 # =============================================================================
-# Guition JC3636K718C - Minimal Sendspin Speaker
+# Guition JC3636K718C - Sendspin Speaker
 # =============================================================================
 
 substitutions:
-  # Internal ESPHome device name.
-  device_name: spillerpuck
+  # Internal ESPHome device name
+  device_name: spillerpuck1
 
-  # Friendly name shown in Home Assistant.
-  friendly_name: Spiller Puck
+  # Friendly name shown in Home Assistant
+  friendly_name: Spiller Puck 1
 
 esphome:
-  # Device identity and startup configuration.
+  # Device identity and startup configuration
   name: ${device_name}
   friendly_name: ${friendly_name}
 
@@ -34,17 +34,17 @@ esphome:
 
 # ESP32-S3
 esp32:
-  # Generic ESP32-S3 development board definition.
+  # Generic ESP32-S3 development board definition
   board: esp32-s3-devkitc-1
 
-  # Physical flash size of this board.
+  # Physical flash size of this board
   flash_size: 16MB
 
 psram:
-  # The board uses octal PSRAM.
+  # The board uses octal PSRAM
   mode: octal
 
-  # Run PSRAM at 80 MHz.
+  # Run PSRAM at 80 MHz
   speed: 80MHz
 
 
@@ -130,12 +130,15 @@ sensor:
     update_interval: 1s
     samples: 64  
     filters:
-      - multiply: 2.0
-      # On the cleaned signal: moving average, output every ~10 s
-      - sliding_window_moving_average:
-          window_size: 20
+      - multiply: 2
+      - calibrate_linear:
+          datapoints:
+            - 2.6 -> 2.8
+            - 4.41 -> 4.14
+      - median:
           send_every: 20
-          send_first_at: 20
+          send_first_at: 5
+          window_size: 20
       
 # -----------------------------------------------------------------------------
 # Networking
