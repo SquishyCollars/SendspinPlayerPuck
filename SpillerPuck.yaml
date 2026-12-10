@@ -16,6 +16,12 @@ esphome:
 
   # Automatically use the appropriate ESP32-S3 framework configuration.
   min_version: 2026.7.0
+  project:
+    name: squishy.playerpuck
+    version: "0.1"
+    sbom:
+      url: "https://github.com/SquishyCollars/SendspinPlayerPuck"
+      supplier: Squishy
   
   # Turns the LED ring to red on boot
   on_boot:
@@ -154,7 +160,7 @@ ota:
   - platform: esphome
     
   # Encrypt communications
-    password: !secret spillerpuck1__ota_password
+    password: !secret spillerpuck__ota_password
 
 wifi:
   # gets the wifi info from ESPHome Builder
