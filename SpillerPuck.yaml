@@ -1,6 +1,13 @@
 # =============================================================================
-# Guition JC3636K718C - Sendspin Speaker
+# Guition JC3636K718C - Minimal Sendspin Speaker
 # =============================================================================
+
+substitutions:
+  # Internal ESPHome device name.
+  device_name: spillerpuck
+
+  # Friendly name shown in Home Assistant.
+  friendly_name: Spiller Puck
 
 esphome:
   # Device identity and startup configuration.
@@ -10,7 +17,7 @@ esphome:
   # Automatically use the appropriate ESP32-S3 framework configuration.
   min_version: 2026.7.0
   
-  # Turns the LED ring to a deep red on boot
+  # Turns the LED ring to red on boot
   on_boot:
     - priority: -100
       then:
@@ -305,7 +312,13 @@ light:
     id: display_backlight
     name: "${friendly_name} Backlight"
     output: backlight_pwm
-    restore_state: all
+    icon: "mdi:monitor-screenshot"
+    initial_state:
+      brightness: "0.75"
+      state: "ON"
+    restore_state:
+      state: "ON"
+      brightness: KEEP
 
   # Expose LED ring to home assistant
   - platform: esp32_rmt_led_strip
@@ -316,7 +329,9 @@ light:
     chipset: WS2812
     channel_colors: GRB
     default_transition_length: 250ms
-    restore_mode: ALWAYS_OFF
+    restore_state:
+      state: KEEP
+      brightness: KEEP
 
 # -----------------------------------------------------------------------------
 # Touchscreen - CST816
